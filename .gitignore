@@ -1,0 +1,8 @@
+.venv/
+.venv-win/
+build/
+dist/
+dist-windows/
+*.spec
+__pycache__/
+.DS_Store

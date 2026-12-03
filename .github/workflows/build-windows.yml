@@ -1,0 +1,47 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Gerar OpusCleaner.exe (portátil, sem console)
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name OpusCleaner
+          --icon assets\icon.ico
+          --add-data "assets;assets"
+          --exclude-module PySide6.QtWebEngineCore
+          --exclude-module PySide6.Qt3DCore
+          opus_cleaner.py
+
+      - name: Teste rápido (o app abre e continua rodando)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\OpusCleaner.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Error "O app fechou sozinho (código $($p.ExitCode))"; exit 1 }
+          Write-Host "OK: OpusCleaner.exe está rodando"
+          Stop-Process -Id $p.Id -Force
+          (Get-Item dist\OpusCleaner.exe).Length / 1MB
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpusCleaner-Windows
+          path: dist/OpusCleaner.exe
+          if-no-files-found: error

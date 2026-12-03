@@ -4,14 +4,14 @@
 
 # Opus Cleaner
 
-**Organize pastas bagunçadas em segundos — sem apagar nada.**
+**Organize e limpe pastas bagunçadas em segundos — sem risco.**
 
-Um organizador de arquivos para Windows com visual minimalista, detecção real de duplicados e desfazer com um clique.
+Um organizador e limpador de arquivos para Windows com visual minimalista, detecção real de duplicados e desfazer com um clique.
 
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%20%7C%2011-0078D4?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.9%2B-3776AB?style=flat-square)
 ![Qt](https://img.shields.io/badge/UI-PySide6%20(Qt%206)-41CD52?style=flat-square)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-2.0.0-007AFF?style=flat-square)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-2.1.0-007AFF?style=flat-square)
 
 <br>
 
@@ -29,6 +29,7 @@ Um organizador de arquivos para Windows com visual minimalista, detecção real 
 - [Por que o Opus Cleaner](#por-que-o-opus-cleaner)
 - [Destaques](#destaques)
 - [Como funciona](#como-funciona)
+- [Modo Limpar](#modo-limpar)
 - [Telas](#telas)
 - [Instalação](#instalação)
 - [Gerar o executável](#gerar-o-executável)
@@ -45,7 +46,12 @@ Um organizador de arquivos para Windows com visual minimalista, detecção real 
 
 Pastas como **Downloads** e **Área de Trabalho** acumulam centenas de arquivos soltos: cópias do mesmo PDF, instaladores esquecidos, prints com nomes ilegíveis. Organizar à mão é lento e arriscado.
 
-O Opus Cleaner resolve isso em três passos — **soltar a pasta, conferir a prévia, organizar** — com uma garantia simples: **nenhum arquivo é apagado** e tudo pode ser revertido.
+O Opus Cleaner resolve isso com dois modos, escolhidos no topo da janela:
+
+- **Organizar** — move cada arquivo para `Documentos/<Categoria>`, com nome padronizado, e isola as cópias em `_Duplicados`.
+- **Limpar** — encontra cópias, prints antigos, temporários, arquivos vazios e instaladores velhos e manda para a **Lixeira**, depois que você revisa.
+
+Nos dois casos são três passos — **soltar a pasta, conferir a prévia, agir** — com a mesma garantia: **nada é apagado de forma permanente** e tudo pode ser revertido.
 
 ## Destaques
 
@@ -55,6 +61,7 @@ O Opus Cleaner resolve isso em três passos — **soltar a pasta, conferir a pr�
 | **Prévia antes de agir** | A análise roda em segundo plano e mostra quantos arquivos, duplicados e pastas novas haverá — antes de mover qualquer coisa. |
 | **Nomes limpos** | `Relatório #Q4 (2).pdf` → `2026-12-03_Relatorio_Q4_2.pdf`. Sem acentos, sem espaços, com data, sem conflitos. |
 | **Desfazer com um clique** | Cada operação fica registrada em JSON. O botão *Desfazer* devolve tudo ao lugar, com os nomes originais. |
+| **Modo Limpar** | Cópias, prints de tela antigos, downloads incompletos, arquivos vazios e instaladores velhos, agrupados para revisão e enviados à Lixeira. |
 | **Modo Simulação** | Um interruptor mostra o resultado completo sem tocar em nenhum arquivo. |
 | **Visual nativo e leve** | Modo claro/escuro automático, arrastar e soltar, animações suaves, nitidez em telas com escala. |
 | **Portátil** | Um único `OpusCleaner.exe`, sem instalação e sem Python. |
@@ -77,6 +84,28 @@ flowchart LR
 2. **Duplicados** — os arquivos são agrupados por tamanho; o SHA-256 só é calculado quando há empate, o que mantém a análise rápida mesmo com arquivos grandes. Entre cópias idênticas, a **mais antiga** é mantida como original. Arquivos que já existem em `Documentos/<Categoria>` (de uma organização anterior) também contam como duplicados.
 3. **Destino** — arquivos únicos vão para `Documentos/<Categoria>`; cópias vão para `Documentos/_Duplicados`.
 4. **Registro** — cada movimentação é gravada de forma atômica em `%APPDATA%\OpusCleaner\historico.json`.
+
+## Modo Limpar
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-limpar.png">
+  <img src="docs/screenshots/light-limpar.png" width="620" alt="Revisão do modo Limpar com grupos de arquivos e interruptores">
+</picture>
+
+Selecione **Limpar** no topo, solte a pasta e revise os grupos. Cada grupo mostra quantos arquivos tem e quanto espaço ocupam; passe o mouse sobre ele para ver os nomes. Os interruptores definem o que vai para a Lixeira.
+
+| Grupo | O que entra | Padrão |
+|---|---|---|
+| **Temporários e downloads incompletos** | `.crdownload`, `.part`, `.partial`, `.tmp`, `.download` e arquivos `~$` do Office **com mais de 1 hora** (downloads em andamento ficam) | ligado |
+| **Arquivos vazios** | arquivos com 0 bytes | ligado |
+| **Cópias duplicadas** | conteúdo idêntico por SHA-256; a cópia **mais antiga é mantida** | ligado |
+| **Prints de tela antigos** | imagens com nome de captura (`Screenshot`, `Captura de Tela`, `Print`, `Snip`…) **com mais de 30 dias** | ligado |
+| **Instaladores antigos** | `.exe`, `.msi`, `.msix`, `.appx`, `.dmg`, `.pkg` com mais de 30 dias | desligado |
+| **Pasta `_Duplicados`** | cópias já isoladas em Documentos pelo modo Organizar | desligado |
+
+Cada arquivo entra em um único grupo, nesta ordem de prioridade. Os prazos ficam nas constantes `OLD_DAYS` e `TEMP_MIN_AGE_HOURS` de `opus_cleaner.py`.
+
+> **Lixeira, não exclusão.** Os arquivos vão para a Lixeira do Windows e o espaço só é liberado quando você a esvazia. Até lá, o botão *Desfazer* do app (ou a própria Lixeira) traz tudo de volta para a pasta de origem.
 
 ## Telas
 
@@ -198,7 +227,8 @@ Regras: acentos removidos (`ç → c`), espaços e símbolos viram `_`, underlin
 
 ## Segurança e desfazer
 
-- **Nada é apagado.** Duplicados vão para `Documentos\_Duplicados`, onde você decide o que fazer.
+- **Nada é apagado de vez.** No modo Organizar, duplicados vão para `Documentos\_Duplicados`; no modo Limpar, os arquivos vão para a Lixeira do sistema.
+- **Arquivos em uso ficam.** Downloads ainda em andamento (temporários com menos de 1 hora) e arquivos bloqueados por outros programas não são tocados.
 - **Pastas especiais corretas.** Documentos, Downloads e Área de Trabalho são localizadas pela API do Windows (`SHGetKnownFolderPath`), então funcionam mesmo quando foram movidas para o OneDrive.
 - **Histórico atômico.** O registro é escrito em arquivo temporário e trocado de uma vez, sem risco de JSON corrompido.
 - **Desfazer resiliente.** Se o nome original já estiver ocupado, o arquivo volta como `nome_1.ext`. Falhas pontuais ficam no histórico para uma nova tentativa, e as pastas criadas são removidas apenas se estiverem vazias.
@@ -227,10 +257,10 @@ Tudo vive em um único arquivo, dividido em quatro camadas independentes:
 
 | Camada | Responsabilidade | Principais elementos |
 |---|---|---|
-| **1. Núcleo** | Regras de negócio, sem dependência de interface | `build_plan`, `execute_plan`, `undo_last`, `standardize_name`, `file_hash` |
+| **1. Núcleo** | Regras de negócio, sem dependência de interface | `build_plan`, `execute_plan`, `build_cleanup`, `execute_cleanup`, `undo_last`, `standardize_name`, `file_hash` |
 | **2. Design system** | Cores, tipografia e folha de estilo | `THEMES`, `QSS`, `ui_font` |
-| **3. Componentes** | Controles desenhados à mão | `ToggleSwitch`, `DropZone`, `StatusGlyph`, `Worker` |
-| **4. Janela** | Fluxo de telas e navegação | `MainWindow` (início → análise → prévia → concluído) |
+| **3. Componentes** | Controles desenhados à mão | `ToggleSwitch`, `Segmented`, `DropZone`, `StatusGlyph`, `Worker` |
+| **4. Janela** | Fluxo de telas e navegação | `MainWindow` (início → análise → prévia/revisão → concluído) |
 
 **Decisões técnicas**
 
@@ -297,7 +327,13 @@ Arquivos abertos em outro programa ficam bloqueados pelo Windows. O resumo final
 <details>
 <summary><b>Onde fica o histórico?</b></summary>
 
-Em `%APPDATA%\OpusCleaner\historico.json`. As últimas 10 operações ficam guardadas; o botão *Desfazer* reverte a mais recente.
+Em `%APPDATA%\OpusCleaner\historico.json`. As últimas 10 operações (organizações e limpezas) ficam guardadas; o botão *Desfazer* reverte a mais recente.
+</details>
+
+<details>
+<summary><b>Esvaziei a Lixeira — dá para desfazer a limpeza?</b></summary>
+
+Não. Depois que a Lixeira é esvaziada, os arquivos deixam de existir e o *Desfazer* avisa que não os encontrou. Revise os grupos antes de esvaziar.
 </details>
 
 ## Roadmap
@@ -314,5 +350,5 @@ Projeto privado. Defina uma licença (por exemplo, MIT) antes de publicar o repo
 
 <div align="center">
 <br>
-<sub>Feito com Python e Qt · Opus Cleaner 2.0.0</sub>
+<sub>Feito com Python e Qt · Opus Cleaner 2.1.0</sub>
 </div>

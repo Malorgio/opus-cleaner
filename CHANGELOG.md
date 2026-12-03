@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes do Opus Cleaner. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.0] — 2026-12-03
+
+### Adicionado
+- **Modo Limpar**, escolhido no novo controle segmentado do topo (*Organizar | Limpar*).
+- Grupos revisáveis, cada um com interruptor: temporários e downloads incompletos, arquivos vazios, cópias duplicadas, prints de tela antigos, instaladores antigos e a pasta `_Duplicados`.
+- Os arquivos vão para a **Lixeira do sistema**, nunca são excluídos de forma permanente, e o *Desfazer* os traz de volta.
+- Proteções: downloads em andamento (menos de 1 hora) e prints recentes não são tocados.
+
 ## [2.0.0] — 2026-12-03
 
 ### Adicionado

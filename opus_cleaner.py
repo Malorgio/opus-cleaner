@@ -39,14 +39,14 @@ from PySide6.QtCore import (Property, QEasingCurve, QPointF, QPropertyAnimation,
                             QRectF, QSize, Qt, QThread, Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication,
                            QIcon, QPainter, QPainterPath, QPalette, QPen)
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QFileDialog,
-                               QFrame, QGraphicsOpacityEffect, QHBoxLayout,
-                               QLabel, QMessageBox, QProgressBar, QPushButton,
-                               QSizePolicy, QStackedWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
+                               QFileDialog, QFrame, QGraphicsOpacityEffect,
+                               QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+                               QPushButton, QScrollArea, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
 APP_NAME = "Opus Cleaner"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 # =========================================================================== #
 # 1. NÚCLEO — regras de organização (sem nenhuma dependência de interface)
@@ -380,7 +380,177 @@ def undo_last(progress: ProgressCB = _noop,
         history.pop()
     save_history(history, history_path)
     return {"restaurados": restored, "erros": errors,
-            "pasta_origem": record.get("pasta_origem", "")}
+            "pasta_origem": record.get("pasta_origem", ""),
+            "operacao": record.get("operacao", "organizar")}
+
+
+# --------------------------------------------------------------------------- #
+# Modo Limpar — encontra o que pode ir para a Lixeira (nunca apaga de vez)
+# --------------------------------------------------------------------------- #
+
+OLD_DAYS = 30                      # prints e instaladores "antigos"
+TEMP_MIN_AGE_HOURS = 1             # não mexe em download que ainda está baixando
+TEMP_EXTENSIONS = {".crdownload", ".part", ".partial", ".tmp", ".download",
+                   ".opdownload", ".temp"}
+INSTALLER_EXTENSIONS = {".exe", ".msi", ".msix", ".msixbundle", ".appx",
+                        ".appxbundle", ".dmg", ".pkg"}
+SCREENSHOT_PREFIXES = ("screenshot", "screen shot", "captura de tela",
+                       "captura_de_tela", "captura", "print", "prtsc", "snip",
+                       "recorte de tela", "imagem de tela", "sem titulo")
+
+# (chave, título, descrição, marcado por padrão) — na ordem de prioridade:
+# um arquivo entra só no primeiro grupo que se aplica a ele.
+CLEAN_GROUPS = [
+    ("temporarios", "Temporários e downloads incompletos",
+     ".crdownload, .part, .tmp e arquivos ~$ do Office", True),
+    ("vazios", "Arquivos vazios", "Arquivos com 0 bytes", True),
+    ("duplicados", "Cópias duplicadas",
+     "Conteúdo idêntico (SHA-256); o mais antigo é mantido", True),
+    ("prints", "Prints de tela antigos",
+     f"Capturas de tela com mais de {OLD_DAYS} dias", True),
+    ("instaladores", "Instaladores antigos",
+     f".exe, .msi, .dmg e .pkg com mais de {OLD_DAYS} dias", False),
+    ("isolados", "Pasta _Duplicados",
+     "Cópias já isoladas em Documentos pelo modo Organizar", False),
+]
+
+
+@dataclass
+class CleanItem:
+    path: Path
+    size: int
+    group: str
+
+
+def _plain(text: str) -> str:
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+
+
+def is_screenshot(path: Path) -> bool:
+    if category_for(path) != "Imagens":
+        return False
+    name = _plain(path.stem)
+    return name.startswith(SCREENSHOT_PREFIXES) or "screenshot" in name
+
+
+def list_cleanup_candidates(folder: Path) -> list[Path]:
+    """Arquivos soltos, incluindo temporários (que o modo Organizar ignora)."""
+    files = []
+    for entry in folder.iterdir():
+        try:
+            if not entry.is_file() or entry.is_symlink():
+                continue
+        except OSError:
+            continue
+        name = entry.name.lower()
+        if name in IGNORED_NAMES or entry.suffix.lower() in {".lnk", ".url"}:
+            continue
+        if is_hidden_or_system(entry) and not name.startswith("~$"):
+            continue
+        files.append(entry)
+    return sorted(files, key=lambda p: p.name.lower())
+
+
+def build_cleanup(source_dir: Path, docs_dir: Path,
+                  progress: ProgressCB = _noop) -> dict[str, list[CleanItem]]:
+    """Separa em grupos o que pode ir para a Lixeira. Não toca em nada."""
+    now = datetime.now().timestamp()
+    old_limit = now - OLD_DAYS * 86400
+    temp_limit = now - TEMP_MIN_AGE_HOURS * 3600
+    groups: dict[str, list[CleanItem]] = {key: [] for key, *_ in CLEAN_GROUPS}
+
+    files = list_cleanup_candidates(source_dir)
+    stats = {}
+    for f in files:
+        try:
+            stats[f] = f.stat()
+        except OSError:
+            pass
+
+    remaining = []
+    for f, st in stats.items():
+        ext, name = f.suffix.lower(), f.name.lower()
+        if (ext in TEMP_EXTENSIONS or name.startswith("~$")) and st.st_mtime < temp_limit:
+            groups["temporarios"].append(CleanItem(f, st.st_size, "temporarios"))
+        elif ext in TEMP_EXTENSIONS or name.startswith("~$"):
+            continue                              # recente: pode estar em uso
+        elif st.st_size == 0:
+            groups["vazios"].append(CleanItem(f, 0, "vazios"))
+        else:
+            remaining.append(f)
+
+    # Duplicados: mesmo tamanho -> mesmo SHA-256. Mantém o mais antigo.
+    by_size: dict[int, list[Path]] = {}
+    for f in remaining:
+        by_size.setdefault(stats[f].st_size, []).append(f)
+    to_hash = [f for grp in by_size.values() if len(grp) > 1 for f in grp]
+    by_hash: dict[str, list[Path]] = {}
+    for i, f in enumerate(to_hash, 1):
+        progress(i, len(to_hash), f.name)
+        try:
+            by_hash.setdefault(file_hash(f), []).append(f)
+        except OSError:
+            pass
+    duplicates: set[Path] = set()
+    for same in by_hash.values():
+        if len(same) > 1:
+            same.sort(key=lambda p: (stats[p].st_mtime, p.name.lower()))
+            duplicates.update(same[1:])
+
+    for f in remaining:
+        st = stats[f]
+        if f in duplicates:
+            groups["duplicados"].append(CleanItem(f, st.st_size, "duplicados"))
+        elif is_screenshot(f) and st.st_mtime < old_limit:
+            groups["prints"].append(CleanItem(f, st.st_size, "prints"))
+        elif f.suffix.lower() in INSTALLER_EXTENSIONS and st.st_mtime < old_limit:
+            groups["instaladores"].append(CleanItem(f, st.st_size, "instaladores"))
+
+    isolated = docs_dir / DUPLICATES_FOLDER
+    if isolated.is_dir() and isolated.resolve() != source_dir.resolve():
+        for entry in sorted(isolated.iterdir()):
+            try:
+                if entry.is_file():
+                    groups["isolados"].append(
+                        CleanItem(entry, entry.stat().st_size, "isolados"))
+            except OSError:
+                continue
+    return groups
+
+
+def move_to_trash(path: Path) -> Optional[str]:
+    """Envia para a Lixeira do sistema. Devolve o caminho dentro dela."""
+    from PySide6.QtCore import QFile
+    qfile = QFile(str(path))
+    if not qfile.moveToTrash():
+        raise OSError("não foi possível enviar para a Lixeira")
+    return qfile.fileName()
+
+
+def execute_cleanup(items: list[CleanItem], source_dir: Path,
+                    progress: ProgressCB = _noop,
+                    history_path: Optional[Path] = None) -> dict:
+    """Envia os itens para a Lixeira e registra para o Desfazer."""
+    moves, errors, freed = [], [], 0
+    for i, item in enumerate(items, 1):
+        progress(i, len(items), item.path.name)
+        try:
+            trash_path = move_to_trash(item.path)
+            freed += item.size
+            if trash_path and Path(trash_path).exists():
+                moves.append({"origem": str(item.path), "destino": trash_path,
+                              "tipo": item.group})
+        except OSError as exc:
+            errors.append(f"{item.path.name}: {exc}")
+    if moves:
+        history = load_history(history_path)
+        history.append({"id": uuid.uuid4().hex, "operacao": "limpar",
+                        "data": datetime.now().isoformat(timespec="seconds"),
+                        "pasta_origem": str(source_dir), "moves": moves,
+                        "pastas_criadas": []})
+        save_history(history, history_path)
+    return {"removidos": len(items) - len(errors), "bytes": freed,
+            "restauraveis": len(moves), "erros": errors}
 
 
 # =========================================================================== #
@@ -395,6 +565,7 @@ THEMES = {
         "track": "#E5E5EA", "accent": "#007AFF", "accent_hover": "#1A88FF",
         "accent_pressed": "#0062CC", "disabled": "#E5E5EA",
         "switch_off": "#E9E9EB", "success": "#34C759", "knob": "#FFFFFF",
+        "seg_bg": "#E8E8ED", "seg_on": "#FFFFFF",
     },
     "dark": {
         "bg": "#1C1C1E", "card": "#2C2C2E", "border": "#3A3A3C",
@@ -403,6 +574,7 @@ THEMES = {
         "track": "#3A3A3C", "accent": "#007AFF", "accent_hover": "#1A88FF",
         "accent_pressed": "#0062CC", "disabled": "#3A3A3C",
         "switch_off": "#39393D", "success": "#30D158", "knob": "#FFFFFF",
+        "seg_bg": "#2C2C2E", "seg_on": "#5A5A5E",
     },
 }
 
@@ -458,6 +630,20 @@ QProgressBar#thin {
     min-height: 4px; max-height: 4px;
 }
 QProgressBar#thin::chunk { background: $text; border-radius: 2px; }
+
+QFrame#segment { background: $seg_bg; border-radius: 9px; }
+QPushButton#segBtn {
+    background: transparent; color: $secondary; border: none;
+    border-radius: 7px; padding: 4px 16px; font-size: 13px;
+}
+QPushButton#segBtn:hover   { color: $text; }
+QPushButton#segBtn:checked { background: $seg_on; color: $text; font-weight: 600; }
+
+QFrame#hairline { background: $border; border: none; min-height: 1px; max-height: 1px; }
+QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }
+QScrollBar::handle:vertical { background: $dash; border-radius: 3px; min-height: 24px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 
 QToolTip {
     background: $card; color: $text; border: 1px solid $border;
@@ -697,6 +883,36 @@ class DropZone(QFrame):
                 self.folderChosen.emit(folder)
 
 
+class Segmented(QFrame):
+    """Controle segmentado estilo macOS (ex.: Organizar | Limpar)."""
+
+    changed = Signal(str)
+
+    def __init__(self, options: list[tuple[str, str]],
+                 parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("segment")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        for i, (key, text) in enumerate(options):
+            btn = QPushButton(text)
+            btn.setObjectName("segBtn")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setProperty("key", key)
+            btn.setChecked(i == 0)
+            self.group.addButton(btn)
+            lay.addWidget(btn)
+        self.group.buttonClicked.connect(lambda b: self.changed.emit(b.property("key")))
+
+    def set_current(self, key: str) -> None:
+        for btn in self.group.buttons():
+            btn.setChecked(btn.property("key") == key)
+
+
 class Worker(QThread):
     """Executa uma função pesada fora da thread da interface."""
 
@@ -754,6 +970,9 @@ class MainWindow(QWidget):
         self.worker: Optional[Worker] = None
         self.theme_mode = "auto"                 # auto | light | dark
         self.colors = THEMES["light"]
+        self.mode = "organizar"                  # organizar | limpar
+        self.cleanup: dict[str, list[CleanItem]] = {}
+        self.clean_switches: dict[str, ToggleSwitch] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(32, 22, 32, 24)
@@ -769,6 +988,10 @@ class MainWindow(QWidget):
             header.addWidget(logo)
         header.addWidget(label(APP_NAME, "brand"))
         header.addStretch()
+        self.segment = Segmented([("organizar", "Organizar"), ("limpar", "Limpar")])
+        self.segment.changed.connect(self.set_mode)
+        header.addWidget(self.segment)
+        header.addStretch()
         self.theme_btn = button("◐", "ghost")
         self.theme_btn.setToolTip("Aparência: automática")
         self.theme_btn.clicked.connect(self._cycle_theme)
@@ -781,7 +1004,9 @@ class MainWindow(QWidget):
         self.page_busy = self._build_busy()
         self.page_preview = self._build_preview()
         self.page_done = self._build_done()
-        for page in (self.page_home, self.page_busy, self.page_preview, self.page_done):
+        self.page_clean = self._build_clean()
+        for page in (self.page_home, self.page_busy, self.page_preview,
+                     self.page_done, self.page_clean):
             self.stack.addWidget(page)
 
         # barra de progresso: valor animado para ficar fluido
@@ -807,9 +1032,10 @@ class MainWindow(QWidget):
 
     def _build_home(self) -> QWidget:
         page, lay = self._page()
-        lay.addWidget(label("Organize uma pasta", "title"))
-        lay.addWidget(label("Arquivos soltos vão para Documentos, separados por "
-                            "tipo. Nada é apagado.", "subtitle"))
+        self.home_title = label("", "title")
+        self.home_sub = label("", "subtitle")
+        lay.addWidget(self.home_title)
+        lay.addWidget(self.home_sub)
         lay.addSpacing(4)
         self.drop = DropZone()
         self.drop.folderChosen.connect(lambda p: self.analyze(Path(p)))
@@ -941,6 +1167,128 @@ class MainWindow(QWidget):
         lay.addLayout(bottom)
         return page
 
+    def _build_clean(self) -> QWidget:
+        page, lay = self._page()
+
+        head = QHBoxLayout()
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        self.cl_title = label("", "title")
+        self.cl_path = label("", "caption")
+        titles.addWidget(self.cl_title)
+        titles.addWidget(self.cl_path)
+        head.addLayout(titles, 1)
+        change = button("Trocar pasta", "ghost")
+        change.clicked.connect(lambda: self.go(self.page_home))
+        head.addWidget(change, 0, Qt.AlignTop)
+        lay.addLayout(head)
+
+        # Lista de grupos dentro de um único card, separados por linhas finas.
+        self.cl_card = card()
+        self.cl_rows = QVBoxLayout(self.cl_card)
+        self.cl_rows.setContentsMargins(20, 6, 16, 6)
+        self.cl_rows.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        holder = QWidget()
+        hl = QVBoxLayout(holder)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.addWidget(self.cl_card)
+        hl.addStretch()
+        scroll.setWidget(holder)
+        lay.addWidget(scroll, 1)
+
+        self.cl_empty = label("Nada para limpar aqui. Tudo em ordem.", "subtitle")
+        self.cl_empty.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.cl_empty)
+
+        bottom = QHBoxLayout()
+        self.cl_total = label("", "caption")
+        bottom.addWidget(self.cl_total, 1)
+        self.cl_primary = button("Mover para a Lixeira", "primary")
+        self.cl_primary.clicked.connect(self.clean)
+        bottom.addWidget(self.cl_primary)
+        lay.addLayout(bottom)
+        return page
+
+    def _on_cleanup(self, groups: dict) -> None:
+        self.cleanup = groups
+        assert self.source is not None
+        self.cl_title.setText(self.source.name or str(self.source))
+        fm = QFontMetrics(self.cl_path.font())
+        self.cl_path.setText(fm.elidedText(str(self.source), Qt.ElideMiddle, 480))
+
+        while self.cl_rows.count():              # remove as linhas anteriores
+            item = self.cl_rows.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self.clean_switches = {}
+
+        visible = [(k, t, d, on) for k, t, d, on in CLEAN_GROUPS if groups.get(k)]
+        for i, (key, title, desc, default_on) in enumerate(visible):
+            if i:
+                line = QFrame()
+                line.setObjectName("hairline")
+                self.cl_rows.addWidget(line)
+            items = groups[key]
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 12, 0, 12)
+            texts = QVBoxLayout()
+            texts.setSpacing(2)
+            texts.addWidget(label(title, "rowTitle"))
+            size = sum(it.size for it in items)
+            info = label(f"{len(items)} arquivo{'s' if len(items) != 1 else ''} · "
+                         f"{human_size(size)}  —  {desc}", "caption")
+            texts.addWidget(info)
+            rl.addLayout(texts, 1)
+            names = [it.path.name for it in items[:12]]
+            more = f"\n… e mais {len(items) - 12}" if len(items) > 12 else ""
+            row.setToolTip("\n".join(names) + more)
+            switch = ToggleSwitch()
+            switch.colors = self.colors
+            switch.setChecked(default_on)
+            switch._set_knob(1.0 if default_on else 0.0)   # sem animar na abertura
+            switch.toggled.connect(self._update_clean_total)
+            rl.addWidget(switch, 0, Qt.AlignVCenter)
+            self.cl_rows.addWidget(row)
+            self.clean_switches[key] = switch
+
+        self.cl_card.setVisible(bool(visible))
+        self.cl_empty.setVisible(not visible)
+        self._update_clean_total()
+        self.go(self.page_clean)
+
+    def _selected_clean_items(self) -> list[CleanItem]:
+        return [it for key, sw in self.clean_switches.items() if sw.isChecked()
+                for it in self.cleanup.get(key, [])]
+
+    def _update_clean_total(self, *_args) -> None:
+        items = self._selected_clean_items()
+        size = sum(it.size for it in items)
+        self.cl_total.setText(f"Selecionado: {len(items)} arquivos · {human_size(size)}"
+                              if items else "Nada selecionado")
+        self.cl_primary.setEnabled(bool(items))
+
+    def clean(self) -> None:
+        items, source = self._selected_clean_items(), self.source
+        if not items or source is None:
+            return
+        self._start("Movendo para a Lixeira…",
+                    lambda cb: execute_cleanup(items, source, cb),
+                    self._on_cleaned)
+
+    def _on_cleaned(self, result: dict) -> None:
+        self.cleanup = {}
+        extra = self._errors_text(result["erros"]) or \
+            "O espaço é liberado quando você esvazia a Lixeira."
+        self._show_done("check", "Limpeza concluída",
+                        f"{result['removidos']} arquivos foram para a Lixeira · "
+                        f"{human_size(result['bytes'])}",
+                        extra, simulation=False,
+                        can_undo=result["restauraveis"] > 0)
+
     # ------------------------------------------------------------- navegação
     def go(self, page: QWidget) -> None:
         """Troca de tela com um fade-in curto."""
@@ -961,7 +1309,29 @@ class MainWindow(QWidget):
         self._fade = anim
 
     def _refresh_home(self) -> None:
-        self.home_undo.setVisible(bool(load_history()))
+        if self.mode == "limpar":
+            self.home_title.setText("Libere espaço")
+            self.home_sub.setText("Cópias, prints antigos e temporários vão para "
+                                  "a Lixeira — você revisa antes.")
+        else:
+            self.home_title.setText("Organize uma pasta")
+            self.home_sub.setText("Arquivos soltos vão para Documentos, separados "
+                                  "por tipo. Nada é apagado.")
+        history = load_history()
+        self.home_undo.setVisible(bool(history))
+        if history:
+            last = "limpeza" if history[-1].get("operacao") == "limpar" else "organização"
+            self.home_undo.setText(f"Desfazer última {last}")
+
+    def set_mode(self, mode: str) -> None:
+        """Troca entre Organizar e Limpar (ignorado durante uma operação)."""
+        if self.worker and self.worker.isRunning():
+            self.segment.set_current(self.mode)
+            return
+        self.mode = mode
+        self.segment.set_current(mode)
+        self._refresh_home()
+        self.go(self.page_home)
 
     def _set_progress(self, cur: int, total: int, detail: str) -> None:
         target = int(cur / max(total, 1) * 1000)
@@ -994,14 +1364,20 @@ class MainWindow(QWidget):
         if not folder.is_dir():
             QMessageBox.warning(self, APP_NAME, "Essa pasta não existe.")
             return
-        try:
-            folder.resolve().relative_to(self.docs_dir.resolve())
-            QMessageBox.warning(self, APP_NAME, "Escolha uma pasta fora de "
-                                "Documentos — é para lá que os arquivos vão.")
-            return
-        except ValueError:
-            pass
+        if self.mode == "organizar":             # limpar pode agir em Documentos
+            try:
+                folder.resolve().relative_to(self.docs_dir.resolve())
+                QMessageBox.warning(self, APP_NAME, "Escolha uma pasta fora de "
+                                    "Documentos — é para lá que os arquivos vão.")
+                return
+            except ValueError:
+                pass
         self.source = folder
+        if self.mode == "limpar":
+            self._start("Procurando o que limpar…",
+                        lambda cb: build_cleanup(folder, self.docs_dir, cb),
+                        self._on_cleanup)
+            return
         self._start("Analisando…",
                     lambda cb: build_plan(folder, self.docs_dir, cb),
                     self._on_plan)
@@ -1084,7 +1460,9 @@ class MainWindow(QWidget):
             self.go(self.page_home)
             return
         folder = Path(result["pasta_origem"]).name or result["pasta_origem"]
-        self._show_done("undo", "Organização desfeita",
+        title = ("Limpeza desfeita" if result.get("operacao") == "limpar"
+                 else "Organização desfeita")
+        self._show_done("undo", title,
                         f"{result['restaurados']} arquivos voltaram para {folder}, "
                         "com os nomes originais.",
                         self._errors_text(result["erros"]), simulation=False,
@@ -1150,10 +1528,11 @@ class MainWindow(QWidget):
         QApplication.instance().setPalette(pal)
         self.setStyleSheet(QSS.substitute(c))
 
-        self.sim_switch.colors = c
-        self.done_glyph.colors = c
         self.drop.glyph.color = QColor(c["tertiary"])
-        for w in (self.sim_switch, self.done_glyph, self.drop.glyph):
+        for w in (self.sim_switch, self.done_glyph, *self.clean_switches.values()):
+            w.colors = c
+        for w in (self.sim_switch, self.done_glyph, self.drop.glyph,
+                  *self.clean_switches.values()):
             w.update()
         set_windows_titlebar_dark(self, dark)
 

@@ -1,0 +1,70 @@
+name: Build Linux
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:          # documentação não precisa de um build novo
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    # Ubuntu 22.04 (glibc 2.35): o binário roda em distros dessa geração em diante.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Bibliotecas de sistema do Qt (xcb) e tela virtual
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 \
+            libxcb-shape0 libxcb-xfixes0 libegl1 libgl1 libdbus-1-3 \
+            libfontconfig1 xvfb
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Gerar executável
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name OpusCleaner
+          --add-data "assets:assets"
+          --exclude-module PySide6.QtWebEngineCore
+          --exclude-module PySide6.Qt3DCore
+          opus_cleaner.py
+
+      - name: Teste rápido (o app abre e continua rodando)
+        run: |
+          xvfb-run -a ./dist/OpusCleaner > app.log 2>&1 &
+          sleep 15
+          if pgrep -f dist/OpusCleaner > /dev/null; then
+            echo "OK: OpusCleaner está rodando"
+            pkill -f dist/OpusCleaner || true
+          else
+            echo "O app fechou sozinho:"; cat app.log; exit 1
+          fi
+
+      - name: Empacotar
+        run: |
+          mkdir -p pkg/OpusCleaner
+          cp dist/OpusCleaner pkg/OpusCleaner/
+          cp assets/icon.png pkg/OpusCleaner/opus-cleaner.png
+          cp packaging/linux/opus-cleaner.desktop packaging/linux/install.sh pkg/OpusCleaner/
+          chmod +x pkg/OpusCleaner/OpusCleaner pkg/OpusCleaner/install.sh
+          tar -C pkg -czf OpusCleaner-linux-x86_64.tar.gz OpusCleaner
+          ls -lh OpusCleaner-linux-x86_64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpusCleaner-Linux
+          path: OpusCleaner-linux-x86_64.tar.gz
+          if-no-files-found: error

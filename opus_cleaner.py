@@ -115,6 +115,19 @@ def known_folder(guid: str, fallback: str) -> Path:
                 return path
         except Exception:
             pass
+    else:
+        # macOS e Linux: o Qt lê as pastas do sistema (no Linux, o padrão XDG,
+        # que traduz nomes como "Documentos" e "Área de trabalho").
+        try:
+            from PySide6.QtCore import QStandardPaths
+            location = {"Documents": QStandardPaths.DocumentsLocation,
+                        "Downloads": QStandardPaths.DownloadLocation,
+                        "Desktop": QStandardPaths.DesktopLocation}[fallback]
+            found = QStandardPaths.writableLocation(location)
+            if found:
+                return Path(found)
+        except Exception:
+            pass
     return Path.home() / fallback
 
 
@@ -657,7 +670,8 @@ def ui_font() -> QFont:
     font = QFont()
     font.setFamilies(["Segoe UI Variable Text", "Segoe UI Variable",
                       "Segoe UI", "Inter", ".AppleSystemUIFont",
-                      "Helvetica Neue", "Arial"])
+                      "Helvetica Neue", "Noto Sans", "Ubuntu", "Cantarell",
+                      "Arial"])
     font.setPointSizeF(10)
     font.setHintingPreference(QFont.PreferNoHinting)
     return font

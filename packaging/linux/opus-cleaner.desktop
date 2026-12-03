@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Opus Cleaner
+GenericName=Organizador de arquivos
+Comment=Organize e limpe pastas bagunçadas sem risco
+Exec=opus-cleaner
+Icon=opus-cleaner
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=organizar;limpar;duplicados;arquivos;downloads;
+StartupWMClass=OpusCleaner

@@ -6,3 +6,4 @@ dist-windows/
 *.spec
 __pycache__/
 .DS_Store
+dist-linux/

@@ -8,7 +8,7 @@
 
 Um organizador e limpador de arquivos para Windows com visual minimalista, detecção real de duplicados e desfazer com um clique.
 
-![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%20%7C%2011-0078D4?style=flat-square)
+![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.9%2B-3776AB?style=flat-square)
 ![Qt](https://img.shields.io/badge/UI-PySide6%20(Qt%206)-41CD52?style=flat-square)
 ![Versão](https://img.shields.io/badge/vers%C3%A3o-2.1.0-007AFF?style=flat-square)
@@ -132,6 +132,22 @@ Cada arquivo entra em um único grupo, nesta ordem de prioridade. Os prazos fica
 
 > Na primeira execução, o Windows SmartScreen pode avisar que o app não é reconhecido (ele ainda não tem assinatura digital). Clique em **Mais informações → Executar assim mesmo**.
 
+### Linux
+
+1. Em **[Actions](../../actions)**, abra o build mais recente de **Build Linux** e baixe o artefato **OpusCleaner-Linux**.
+2. Extraia e instale (sem `sudo`; fica só no seu usuário):
+
+```bash
+tar -xzf OpusCleaner-linux-x86_64.tar.gz
+cd OpusCleaner && ./install.sh
+```
+
+O app aparece no menu como **Opus Cleaner** e também pode ser aberto com `opus-cleaner`. Para remover: `./install.sh --remove`. Se preferir não instalar, rode `./OpusCleaner` direto da pasta.
+
+> Compatível com distribuições x86_64 da geração do Ubuntu 22.04 em diante (Debian 12, Fedora 36+, Mint 21+). Em instalações mínimas pode faltar a biblioteca do cursor do Qt: `sudo apt install libxcb-cursor0`.
+
+No Linux, as pastas Documentos, Downloads e Área de trabalho são lidas do padrão XDG (`~/.config/user-dirs.dirs`), o histórico fica em `~/.config/OpusCleaner/` e o modo Limpar usa a Lixeira do ambiente gráfico.
+
 ### Opção 2 — A partir do código-fonte
 
 Requisitos: **Python 3.9+**.
@@ -175,6 +191,14 @@ gh run download -n OpusCleaner-Windows -D dist-windows
 ```
 
 Também é possível rodar manualmente em **Actions → Build Windows EXE → Run workflow**.
+
+### Linux (automático)
+
+O workflow [`build-linux.yml`](.github/workflows/build-linux.yml) gera o executável no Ubuntu 22.04, abre o app numa tela virtual (Xvfb) para confirmar que ele inicia e publica o `OpusCleaner-linux-x86_64.tar.gz` com o executável, o ícone, o atalho de menu e o `install.sh`.
+
+```bash
+gh run download -n OpusCleaner-Linux -D dist-linux
+```
 
 ### macOS (opcional)
 
@@ -293,9 +317,13 @@ opus-cleaner/
 │   ├── icon.png                 # 1024×1024, usado na janela
 │   ├── icon.ico                 # Windows (16–256 px)
 │   └── icon.icns                # macOS
+├── packaging/linux/
+│   ├── install.sh               # instala no usuário (menu + ícone)
+│   └── opus-cleaner.desktop     # atalho do menu de aplicativos
 ├── docs/screenshots/            # imagens desta documentação
 └── .github/workflows/
-    └── build-windows.yml        # build + teste do .exe a cada push
+    ├── build-windows.yml        # build + teste do .exe a cada push
+    └── build-linux.yml          # build + teste do pacote Linux
 ```
 
 ## Solução de problemas

@@ -5,6 +5,8 @@ Todas as mudanças relevantes do Opus Cleaner. O formato segue o [Keep a Changel
 ## [2.1.0] — 2026-12-03
 
 ### Adicionado
+- **Versão para Linux**: pacote `.tar.gz` com executável, `install.sh` (sem sudo) e atalho de menu, gerado e testado no GitHub Actions.
+- Pastas do sistema lidas pelo padrão XDG no Linux (inclusive nomes traduzidos, como "Documentos").
 - **Modo Limpar**, escolhido no novo controle segmentado do topo (*Organizar | Limpar*).
 - Grupos revisáveis, cada um com interruptor: temporários e downloads incompletos, arquivos vazios, cópias duplicadas, prints de tela antigos, instaladores antigos e a pasta `_Duplicados`.
 - Os arquivos vão para a **Lixeira do sistema**, nunca são excluídos de forma permanente, e o *Desfazer* os traz de volta.

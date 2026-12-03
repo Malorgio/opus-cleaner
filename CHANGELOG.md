@@ -1,0 +1,25 @@
+# Changelog
+
+Todas as mudanças relevantes do Opus Cleaner. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
+
+## [2.0.0] — 2026-12-03
+
+### Adicionado
+- Nova interface em **PySide6 (Qt 6)** com visual minimalista: cards com cantos de 14 px, tipografia Segoe UI Variable e azul `#007AFF` só no botão principal.
+- **Modo claro/escuro automático**, com alternância manual (◐) e barra de título escura no Windows.
+- **Arrastar e soltar** pastas, além dos atalhos para Downloads e Área de Trabalho.
+- **Prévia** com métricas: arquivos encontrados, duplicados detectados e pastas que serão criadas.
+- **Interruptor animado** para o Modo Simulação e botão "Organizar de verdade" após simular.
+- Barra de progresso fina com animação e transições suaves entre as telas.
+- Detecção de duplicados também contra arquivos já organizados em execuções anteriores.
+- Ícone próprio (`.ico`, `.icns`, `.png`).
+- Build automático do `.exe` portátil no GitHub Actions, com teste de abertura.
+
+### Alterado
+- Categorias renomeadas: `PDFs`, `Documentos` (texto e apresentações), `Vídeos` e `Áudios`.
+
+## [1.0.0] — 2026-12-03
+
+### Adicionado
+- Primeira versão em Tkinter, só com a biblioteca padrão (`opus_cleaner_classico.py`).
+- Duplicados por SHA-256, organização por categoria, renomeação `AAAA-MM-DD_Nome.ext`, simulação (Dry Run) e desfazer via JSON.

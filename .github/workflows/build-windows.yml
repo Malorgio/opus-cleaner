@@ -3,6 +3,9 @@ name: Build Windows EXE
 on:
   push:
     branches: [main]
+    paths-ignore:          # documentação não precisa de um build novo
+      - "**.md"
+      - "docs/**"
   workflow_dispatch:
 
 jobs:
